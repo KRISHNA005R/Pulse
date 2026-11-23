@@ -6,11 +6,17 @@ Built in Mumbai for Gen Z Bharat. Founded by Krishna Raval, a designer and devel
 
 ## What it does
 - Safe to spend: one number for what is free until payday, plus a per-day amount.
+- Safety buffer: money kept aside all month. If safe to spend runs out, PULSE uses the buffer automatically and shows how much of it is left.
 - Can I afford this?: shows what a purchase does to your week, budgets and plans before you buy.
 - Life plans: save for goals like a Goa trip or a laptop, with ahead or behind tracking.
-- Split with friends: split bills equally, by amount, percentage or shares, and settle up.
+- Gullak challenge: put aside a coin a day, break the gullak at the end.
+- Bhisi: a savings group (like a chit fund) with friends, invited from your friends list, with a real matka draw.
+- Friends and @usernames: everyone gets a unique @username (changeable in Profile). Add friends by username, a profile QR or Meet, and accept or block requests.
+- Meet: hold two phones together, like Apple's NameDrop. One shows a Meet code that lasts 3 minutes, the other scans it, and both become friends.
+- Split with friends: split bills equally, by amount, percentage or shares, and settle up. Groups can be joined by link or from your friends list.
 - SIPs and recurring investments: deducted automatically on their date each month.
-- Subscriptions and bills, monthly recap, and PULSE AI that answers from your own numbers.
+- Subscriptions and bills, monthly recap, and PULSE AI that answers from your own numbers (including the safety buffer).
+- Free, no ads inside the app, no bank login.
 - Installable as an app on iPhone and Android, works offline. Prices in Indian rupees (₹).
 
 ## Pages
