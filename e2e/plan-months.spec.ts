@@ -12,6 +12,11 @@ const setup = (txDate: string) => `
   s.transactions.unshift({ id: 'tbali', merchant: 'Moved to Bali trip', amount: 30180, type: 'transfer', direction: 'out', toAccount: 'pot:' + p.id, category: 'transfer', date: '${txDate}', account: s.accounts[0].id, plan: p.id, recurring: false, status: 'completed' });
 `;
 
+// The app follows the real clock, so pin it to 7 Nov (as the set-up says).
+test.beforeEach(async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-11-07T12:00:00+05:30') });
+});
+
 async function openPlan(page: import('@playwright/test').Page) {
   await page.locator('nav:visible').getByRole('button', { name: 'Plans' }).click();
   await page.getByText('Bali trip').first().click();
