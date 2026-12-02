@@ -189,7 +189,7 @@ export function TransactionDetail({ id, onClose, inline, askDelete }: { id: stri
         {confirmDelete ? (
           <div className="col-span-2 flex items-center gap-2 rounded-2xl bg-sunk p-2 pl-4" role="alert">
             <span className="flex-1 text-[14px]" data-testid="delete-question">
-              {loan && tx.principal ? `Delete this EMI? ${rupees(tx.principal)} goes back on ${loan.name}, and this EMI is due again.` : 'Delete this transaction?'}
+              {loan && tx.principal ? `Delete EMI? ${rupees(tx.principal)} goes back on the loan.` : 'Delete this transaction?'}
             </span>
             <button type="button" className="btn-ghost min-h-[40px] px-3" onClick={() => setConfirmDelete(false)}>
               Keep

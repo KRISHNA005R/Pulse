@@ -151,7 +151,7 @@ test('debt: swiping away an EMI asks first, and the loan stays right after delet
   await li.getByRole('button', { name: 'Delete' }).click();
   // Nothing deleted yet: it asks, and says what happens to the loan.
   expect((await state(page)).transactions.some((t: { id: string }) => t.id === 'emi-iph-2026-12-02')).toBe(true);
-  await expect(page.getByTestId('delete-question')).toHaveText('Delete this EMI? ₹3,413 goes back on Iphone 16, and this EMI is due again.');
+  await expect(page.getByTestId('delete-question')).toHaveText('Delete EMI? ₹3,413 goes back on the loan.');
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
   const s = await state(page);
   const d = s.debts.find((x) => x.id === 'iph')!;

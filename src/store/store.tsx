@@ -726,7 +726,7 @@ function useStoreImpl() {
       if (opts.quiet) return;
       const split = tx.splitId ? before.splits.find((x) => x.id === tx.splitId) : undefined;
       toast({
-        text: tx.debtId && tx.principal ? `Deleted ${tx.merchant}. ${rupees(tx.principal)} is back on the loan.` : `Deleted ${tx.merchant}.`,
+        text: tx.debtId && tx.principal ? `EMI deleted. ${rupees(tx.principal)} back on the loan.` : `Deleted ${tx.merchant}.`,
         action: {
           label: 'Undo',
           // Puts back just this entry (and its split), so anything that happened since stays.
