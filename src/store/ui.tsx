@@ -32,7 +32,7 @@ export type Route =
 
 export type SheetSpec =
   | { type: 'composer'; preset?: ComposerPreset }
-  | { type: 'tx'; id: string }
+  | { type: 'tx'; id: string; askDelete?: boolean }
   | { type: 'afford'; amount?: number; what?: string }
   | { type: 'safe' }
   | { type: 'insight'; insight: Insight }

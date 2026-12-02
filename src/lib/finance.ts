@@ -793,17 +793,49 @@ export function netWorth(s: State) {
 // Debt payoff
 // ------------------------------------------------------------------
 
-export function payoffMonths(balance: number, ratePct: number, payment: number): number | null {
-  const r = ratePct / 100 / 12;
-  if (payment <= balance * r) return null;
-  if (r === 0) return Math.ceil(balance / payment);
-  return Math.ceil(-Math.log(1 - (r * balance) / payment) / Math.log(1 + r));
+/**
+ * The EMIs left on a loan, month by month the way the app records them (and the way a lender does):
+ * each month's interest is added, then the EMI comes off; the last EMI is only what's still owed.
+ * ₹6,814 at 0% with a ₹3,413 EMI: 2 EMIs (₹3,413, then ₹3,401), no interest.
+ * null when the EMI doesn't even cover the interest (the loan would never end).
+ */
+export function loanSchedule(balance: number, ratePct: number, payment: number): { emis: number; interest: number; last: number } | null {
+  if (balance <= 0) return { emis: 0, interest: 0, last: 0 };
+  const r = Math.max(0, ratePct) / 1200;
+  if (payment <= 0 || payment <= roundMoney(balance * r)) return null;
+  let b = balance;
+  let emis = 0;
+  let interest = 0;
+  let last = 0;
+  while (b > 0 && emis < 1200) {
+    const i = roundMoney(b * r);
+    interest += i;
+    last = roundMoney(Math.min(payment, b + i));
+    b = roundMoney(b + i - last);
+    emis++;
+  }
+  return emis >= 1200 ? null : { emis, interest: roundMoney(interest), last };
 }
 
+/** How many EMIs are left (null: the EMI doesn't cover the interest). */
+export function payoffMonths(balance: number, ratePct: number, payment: number): number | null {
+  return loanSchedule(balance, ratePct, payment)?.emis ?? null;
+}
+
+/** The interest still to pay over the rest of the loan. */
 export function payoffInterest(balance: number, ratePct: number, payment: number): number {
-  const m = payoffMonths(balance, ratePct, payment);
-  if (m == null) return Infinity;
-  return Math.max(0, Math.round(m * payment - balance));
+  return loanSchedule(balance, ratePct, payment)?.interest ?? Infinity;
+}
+
+/**
+ * When the last EMI is paid: the next EMI date, then one a month. Paying ₹30,000 on 12 Dec and
+ * 12 Jan means debt-free in January, not two months from today. `extra` is paid on top of each EMI.
+ */
+export function debtFreeDate(s: State, d: Debt, extra = 0): ISODate | null {
+  const plan = loanSchedule(d.remaining, d.rate, d.minPayment + Math.max(0, extra));
+  if (!plan) return null;
+  if (plan.emis === 0) return s.today;
+  return addMonths(debtDue(s, d), plan.emis - 1);
 }
 
 // ------------------------------------------------------------------
@@ -989,15 +1021,13 @@ export function incomeThisMonth(s: State): { sources: SourceMonth[]; expected: n
   };
 }
 
-/** What an extra payment saves on a loan: how many months sooner it ends, and the interest not paid. */
+/** What an extra payment saves on a loan: how many EMIs fewer, and the interest not paid. */
 export function prepaySavings(d: Debt, amount: number): { months: number; interest: number } {
   const left = Math.max(0, d.remaining - Math.max(0, amount));
-  const before = payoffMonths(d.remaining, d.rate, d.minPayment);
-  const after = left <= 0 ? 0 : payoffMonths(left, d.rate, d.minPayment);
-  if (before == null || after == null) return { months: 0, interest: 0 };
-  const intBefore = payoffInterest(d.remaining, d.rate, d.minPayment);
-  const intAfter = left <= 0 ? 0 : payoffInterest(left, d.rate, d.minPayment);
-  return { months: Math.max(0, before - after), interest: roundMoney(Math.max(0, intBefore - intAfter)) };
+  const before = loanSchedule(d.remaining, d.rate, d.minPayment);
+  const after = loanSchedule(left, d.rate, d.minPayment);
+  if (!before || !after) return { months: 0, interest: 0 };
+  return { months: Math.max(0, before.emis - after.emis), interest: roundMoney(Math.max(0, before.interest - after.interest)) };
 }
 
 /**

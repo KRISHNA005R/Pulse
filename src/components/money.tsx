@@ -332,7 +332,7 @@ export function TransactionRow({ tx, compact }: { tx: Transaction; compact?: boo
   const cat = categoryName(state, tx.category);
   const card = state.cards.find((c) => c.id === tx.account);
   // Splitting is for money you spent. Income, transfers and balance corrections only offer Delete.
-  const canSplit = tx.type === 'expense' && !tx.splitId;
+  const canSplit = tx.type === 'expense' && !tx.splitId && !tx.debtId;
   const back = isBack(tx);
   const sub = [back ? `↩ Got back · ${cat}` : cat, card ? `${card.name} card` : null].filter(Boolean).join(' · ');
 
@@ -347,7 +347,8 @@ export function TransactionRow({ tx, compact }: { tx: Transaction; compact?: boo
         ui.openSheet({ type: 'tx', id: tx.id });
       }}
       action={canSplit ? { label: 'Split', icon: 'split', run: () => ui.openSheet({ type: 'group-expense', personId: tx.people?.[0] }) } : undefined}
-      onDelete={() => deleteTransaction(tx.id)}
+      // A loan EMI asks first: deleting it puts the amount back on the loan.
+      onDelete={() => (tx.debtId ? ui.openSheet({ type: 'tx', id: tx.id, askDelete: true }) : deleteTransaction(tx.id))}
     >
       <CategoryMark state={state} category={isPot ? 'transfer' : tx.category} emoji={isPot ? plan?.icon : undefined} />
       <span className="min-w-0 flex-1">

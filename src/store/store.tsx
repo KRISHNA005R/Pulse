@@ -228,6 +228,20 @@ function payEmi(s: State, d: Debt, date: ISODate, how: string): Transaction | nu
 }
 
 /**
+ * An EMI entry was deleted (dir -1) or put back (dir 1). When it's the loan's latest EMI, the loan's
+ * next date moves with it, so that EMI is due again and the debt-free date stays true: deleting the
+ * 2 Dec EMI puts ₹3,413 back on the loan and 2 Dec is the next EMI again (not 2 Jan with one missing).
+ */
+export function stepLoanDate(s: State, tx: Transaction, dir: 1 | -1) {
+  const m = tx.debtId ? tx.id.match(/^emi-.+-(\d{4}-\d{2}-\d{2})$/) : null;
+  const d = m ? s.debts.find((x) => x.id === tx.debtId) : undefined;
+  if (!m || !d?.nextDate) return;
+  const due = m[1];
+  if (dir === -1 && d.nextDate === addMonths(due, 1)) d.nextDate = due;
+  else if (dir === 1 && d.nextDate === due) d.nextDate = addMonths(due, 1);
+}
+
+/**
  * Record every loan EMI that has fallen due: the EMI leaves the account it's paid from and the
  * loan goes down by the EMI minus that month's interest. A loan from before this existed starts
  * from its next EMI date, so nothing is back-dated. Loans paid by hand stay due until marked paid.
@@ -669,6 +683,10 @@ function useStoreImpl() {
       commit((s) => {
         const tx = s.transactions.find((t) => t.id === id);
         if (!tx) return;
+        // A loan EMI's amount changed: the interest part stays, the rest comes off the loan.
+        if (tx.debtId && tx.principal != null && patch.amount != null && patch.principal === undefined) {
+          patch = { ...patch, principal: roundMoney(Math.max(0, patch.amount - (tx.amount - tx.principal))) };
+        }
         applyMoney(s, tx, -1);
         Object.assign(tx, patch);
         applyMoney(s, tx, 1);
@@ -701,18 +719,27 @@ function useStoreImpl() {
       commit((s) => {
         const i = s.transactions.findIndex((t) => t.id === id);
         applyMoney(s, s.transactions[i], -1);
+        stepLoanDate(s, s.transactions[i], -1);
         s.transactions.splice(i, 1);
         if (tx.splitId) s.splits = s.splits.filter((x) => x.id !== tx.splitId);
       });
       if (opts.quiet) return;
+      const split = tx.splitId ? before.splits.find((x) => x.id === tx.splitId) : undefined;
       toast({
-        text: `Deleted ${tx.merchant}.`,
+        text: tx.debtId && tx.principal ? `Deleted ${tx.merchant}. ${rupees(tx.principal)} is back on the loan.` : `Deleted ${tx.merchant}.`,
         action: {
           label: 'Undo',
-          run: () => {
-            ref.current = before;
-            setState(before);
-          },
+          // Puts back just this entry (and its split), so anything that happened since stays.
+          run: () =>
+            commit((s) => {
+              if (s.transactions.some((t) => t.id === tx.id)) return;
+              const back = structuredClone(tx);
+              const at = s.transactions.findIndex((t) => t.date <= back.date);
+              s.transactions.splice(at < 0 ? s.transactions.length : at, 0, back);
+              applyMoney(s, back, 1);
+              stepLoanDate(s, back, 1);
+              if (split && !s.splits.some((x) => x.id === split.id)) s.splits.unshift(structuredClone(split));
+            }),
         },
       });
     },

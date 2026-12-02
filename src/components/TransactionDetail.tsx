@@ -8,14 +8,14 @@ import { fmtDate, rupees } from '../lib/format';
 import { Icon } from './ui/Icon';
 import { CategoryMark, PersonAvatar, Toggle, AmountInput } from './ui/bits';
 
-export function TransactionDetail({ id, onClose, inline }: { id: string; onClose: () => void; inline?: boolean }) {
+export function TransactionDetail({ id, onClose, inline, askDelete }: { id: string; onClose: () => void; inline?: boolean; askDelete?: boolean }) {
   const store = useStore();
   const { state } = store;
   const ui = useUI();
   const tx = state.transactions.find((t) => t.id === id);
   const [editing, setEditing] = useState<null | 'merchant' | 'amount'>(null);
   const [draft, setDraft] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(!!askDelete);
   const [notes, setNotes] = useState(tx?.notes ?? '');
 
   if (!tx) return <p className="py-10 text-center text-ink3">This transaction was deleted.</p>;
@@ -24,6 +24,8 @@ export function TransactionDetail({ id, onClose, inline }: { id: string; onClose
   const split = tx.splitId ? state.splits.find((s) => s.id === tx.splitId) : undefined;
   const group = split?.group ? state.groups.find((g) => g.id === split.group) : undefined;
   const back = isBack(tx);
+  // A loan EMI is tied to the loan: what's left on it moved when this was recorded.
+  const loan = tx.debtId ? state.debts.find((d) => d.id === tx.debtId) : undefined;
   const cats = state.categories.filter((c) => c.kind === (tx.type === 'income' && !back ? 'income' : tx.type === 'transfer' ? 'transfer' : 'expense'));
   // Money in: switch between new money (income) and money got back (comes off spending).
   const setBack = (v: boolean) => {
@@ -161,7 +163,7 @@ export function TransactionDetail({ id, onClose, inline }: { id: string; onClose
         </label>
         <textarea id={`notes-${tx.id}`} rows={2} className="field mt-1.5 resize-none" placeholder="Add a note" value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={() => notes !== (tx.notes ?? '') && store.updateTransaction(tx.id, { notes: notes || undefined })} />
       </div>
-      {tx.type === 'expense' && (
+      {tx.type === 'expense' && !tx.debtId && !tx.investmentId && !tx.insuranceId && (
         <div className="border-b border-line">
           <Toggle checked={tx.recurring} onChange={(v) => store.updateTransaction(tx.id, { recurring: v })} label="Recurring" sub={tx.recurring ? 'Tracked in Subscriptions & bills' : 'Mark as recurring to track renewals'} />
         </div>
@@ -171,7 +173,7 @@ export function TransactionDetail({ id, onClose, inline }: { id: string; onClose
       </p>
 
       <div className="mt-2 grid grid-cols-2 gap-2">
-        {tx.type === 'expense' && !tx.splitId && (
+        {tx.type === 'expense' && !tx.splitId && !tx.debtId && (
           <button
             type="button"
             className="btn-quiet"
@@ -186,7 +188,9 @@ export function TransactionDetail({ id, onClose, inline }: { id: string; onClose
         )}
         {confirmDelete ? (
           <div className="col-span-2 flex items-center gap-2 rounded-2xl bg-sunk p-2 pl-4" role="alert">
-            <span className="flex-1 text-[14px]">Delete this transaction?</span>
+            <span className="flex-1 text-[14px]" data-testid="delete-question">
+              {loan && tx.principal ? `Delete this EMI? ${rupees(tx.principal)} goes back on ${loan.name}, and this EMI is due again.` : 'Delete this transaction?'}
+            </span>
             <button type="button" className="btn-ghost min-h-[40px] px-3" onClick={() => setConfirmDelete(false)}>
               Keep
             </button>
@@ -202,7 +206,7 @@ export function TransactionDetail({ id, onClose, inline }: { id: string; onClose
             </button>
           </div>
         ) : (
-          <button type="button" className={`btn-quiet text-neg ${tx.type !== 'expense' || tx.splitId ? 'col-span-2' : ''}`} onClick={() => setConfirmDelete(true)}>
+          <button type="button" className={`btn-quiet text-neg ${tx.type !== 'expense' || tx.splitId || tx.debtId ? 'col-span-2' : ''}`} onClick={() => setConfirmDelete(true)}>
             <Icon name="trash" size={17} /> Delete
           </button>
         )}

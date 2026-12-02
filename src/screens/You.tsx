@@ -10,7 +10,7 @@ import { playSfx } from '../lib/sfx';
 import { Submark } from '../components/ui/Submark';
 import { useStore } from '../store/store';
 import { useUI, type Route } from '../store/ui';
-import { debtDue, isEarned, detections, emiParts, holdingAccounts, incomeThisMonth, insuranceTotals, investedTotal, investmentMonthly, investmentTotals, netWorth, payoffInterest, payoffMonths, recurringTotals, safeToSpend, sipProjection } from '../lib/finance';
+import { debtDue, debtFreeDate, isEarned, detections, emiParts, holdingAccounts, incomeThisMonth, insuranceTotals, investedTotal, investmentMonthly, investmentTotals, loanSchedule, netWorth, recurringTotals, safeToSpend, sipProjection } from '../lib/finance';
 import { addMonths, daysBetween, endOfMonth, fmtDate, incomeLabel, ordinal, monthName, parseDate, relDay, rupees, rupeesShort, startOfMonth } from '../lib/format';
 import { NavRow, SectionHeader, Segmented, StatusPill, Toggle, TopNavigation, EmptyState, PersonAvatar, CategoryMark, ProgressBar, Field, AmountInput } from '../components/ui/bits';
 import { SubscriptionRow, TransactionList } from '../components/money';
@@ -603,11 +603,21 @@ export function DebtScreen() {
       {state.debts.map((d) => {
         const open = whatIf === d.id;
         const add = open ? extra : 0;
-        const base = payoffMonths(d.remaining, d.rate, d.minPayment);
-        const faster = payoffMonths(d.remaining, d.rate, d.minPayment + add);
-        const intBase = payoffInterest(d.remaining, d.rate, d.minPayment);
-        const intFast = payoffInterest(d.remaining, d.rate, d.minPayment + add);
-        const done = faster ? addMonths(state.today, faster) : null;
+        // EMIs left counted the way the app records them; the last one falls a month apart from the next EMI date.
+        const base = loanSchedule(d.remaining, d.rate, d.minPayment);
+        const fast = loanSchedule(d.remaining, d.rate, d.minPayment + add);
+        const baseDone = debtFreeDate(state, d);
+        const done = debtFreeDate(state, d, add);
+        const sooner = base && fast ? base.emis - fast.emis : 0;
+        const saved = base && fast ? Math.max(0, Math.round(base.interest - fast.interest)) : 0;
+        // The slider reaches far enough to cut at least one EMI, even on a big one (₹30,000).
+        const step = d.minPayment > 10000 ? 1000 : 250;
+        const maxExtra = Math.min(Math.max(5000, Math.ceil(d.minPayment / step) * step), Math.max(step, Math.ceil(d.remaining / step) * step));
+        // Opens on the smallest extra that ends the loan a month sooner (₹1,000 when nothing in range does).
+        const startExtra = () => {
+          for (let x = step; base && x <= maxExtra; x += step) if ((loanSchedule(d.remaining, d.rate, d.minPayment + x)?.emis ?? Infinity) < base.emis) return x;
+          return Math.min(1000, maxExtra);
+        };
         const paidOff = d.remaining <= 0;
         const due = debtDue(state, d);
         const manual = d.autoDebit === false;
@@ -616,7 +626,8 @@ export function DebtScreen() {
         const part = emiParts(d);
         const paid = state.transactions.filter((t) => t.debtId === d.id);
         const paidDown = paid.reduce((a, t) => a + (t.principal ?? 0), 0);
-        const pPct = part.amount > 0 ? (part.principal / part.amount) * 100 : 100;
+        // Progress: what's been paid off in PULSE out of the whole (paid + still left).
+        const paidPct = paidDown > 0 ? Math.min(100, (paidDown / (paidDown + Math.max(0, d.remaining))) * 100) : 0;
         const personal = state.mode === 'personal';
         const chip = 'num inline-flex items-center gap-1.5 rounded-full bg-sunk px-3 py-1.5 text-[13px] font-semibold';
         return (
@@ -656,24 +667,25 @@ export function DebtScreen() {
 
             {!paidOff && personal && (
               <>
-                <div className="mt-5" data-testid="emi-split">
-                  <div className="flex h-3 gap-[2px] overflow-hidden rounded-full" role="img" aria-label={`Next EMI ${rupees(part.amount)}: ${rupees(part.principal)} off the loan, ${rupees(part.interest)} interest`}>
-                    <span className="h-full origin-left animate-grow-x rounded-l-full bg-accent" style={{ width: `${pPct}%` }} />
-                    {part.interest > 0 && <span className="h-full flex-1 origin-left animate-grow-x rounded-r-full bg-ink/20" style={{ animationDelay: '.15s' }} />}
-                  </div>
-                  <div className="mt-2 flex justify-between gap-3 text-[12.5px]">
-                    <span className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
-                      <span className="text-ink2">Off the loan</span> <span className="num font-semibold">{rupees(part.principal)}</span>
-                    </span>
+                {(paidDown > 0 || part.interest > 0) && (
+                  <div className="mt-5" data-testid="emi-split">
+                    {paidDown > 0 && (
+                      <>
+                        <div className="h-3 overflow-hidden rounded-full bg-sunk" role="img" aria-label={`${Math.round(paidPct)}% paid off: ${rupees(paidDown)} paid, ${rupees(d.remaining)} left`} data-testid="loan-progress">
+                          <span className="block h-full origin-left animate-grow-x rounded-full bg-accent" style={{ width: `${Math.max(2, paidPct)}%` }} />
+                        </div>
+                        <p className="mt-2 text-[12.5px] text-ink2">
+                          <span className="num font-semibold text-ink">{Math.round(paidPct)}%</span> paid off
+                        </p>
+                      </>
+                    )}
                     {part.interest > 0 && (
-                      <span className="flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-full bg-ink/20" aria-hidden="true" />
-                        <span className="text-ink2">Interest</span> <span className="num font-semibold">{rupees(part.interest)}</span>
-                      </span>
+                      <p className={`${paidDown > 0 ? 'mt-1' : ''} text-[12.5px] text-ink3`} data-testid="emi-parts">
+                        Next EMI: <span className="num font-semibold text-ink2">{rupees(part.principal)}</span> off the loan, <span className="num font-semibold text-ink2">{rupees(part.interest)}</span> interest
+                      </p>
                     )}
                   </div>
-                </div>
+                )}
                 <div className={`mt-4 grid gap-2 ${manual ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   {manual && (
                     <button type="button" className={`${dueNow ? 'btn-accent' : 'btn-quiet'} min-h-[42px] px-3 text-[14px]`} onClick={() => store.payDebt(d.id)}>
@@ -696,10 +708,10 @@ export function DebtScreen() {
                   <span className="min-w-0 flex-1">
                     <span className="block text-[12.5px] text-ink3">Debt-free by</span>
                     <span className="block text-[17px] font-semibold" data-testid="debt-free-date">
-                      {done ? `${monthName(done)} ${done.slice(0, 4)}` : 'EMI is below the interest'}
+                      {baseDone ? `${monthName(baseDone)} ${baseDone.slice(0, 4)}` : 'EMI is below the interest'}
                     </span>
                   </span>
-                  {faster != null && <span className="num shrink-0 rounded-full bg-sunk px-2.5 py-1 text-[12.5px] font-semibold">{faster} months</span>}
+                  {base && <span className="num shrink-0 rounded-full bg-sunk px-2.5 py-1 text-[12.5px] font-semibold" data-testid="emis-left">{base.emis} {base.emis === 1 ? 'EMI' : 'EMIs'} left</span>}
                 </div>
                 {open ? (
                   <div className="mt-4 rounded-2xl bg-sunk/70 p-4">
@@ -707,13 +719,19 @@ export function DebtScreen() {
                       <span>Extra each month</span>
                       <span className="num font-semibold text-ink">+{rupees(extra)}</span>
                     </label>
-                    <input id={`extra-${d.id}`} type="range" min={0} max={5000} step={250} value={extra} onChange={(e) => setExtra(Number(e.target.value))} className="mt-2 w-full accent-[rgb(var(--accent))]" />
-                    <p className={`mt-2 text-[14px] font-semibold ${extra > 0 && base && faster ? 'text-pos' : 'text-ink3'}`}>
-                      {extra > 0 && base && faster ? `${base - faster} months sooner · ${rupees(intBase - intFast)} less interest` : 'Slide to see what changes.'}
+                    <input id={`extra-${d.id}`} type="range" min={0} max={maxExtra} step={step} value={Math.min(extra, maxExtra)} onChange={(e) => setExtra(Number(e.target.value))} className="mt-2 w-full accent-[rgb(var(--accent))]" />
+                    <p className={`mt-2 text-[14px] font-semibold ${add > 0 && sooner > 0 ? 'text-pos' : 'text-ink3'}`} data-testid="what-if-result">
+                      {add <= 0 || !base || !fast || !done
+                        ? 'Slide to see what changes.'
+                        : sooner > 0
+                          ? `Debt-free by ${monthName(done)} ${done.slice(0, 4)} · ${sooner} ${sooner === 1 ? 'EMI' : 'EMIs'} fewer${saved > 0 ? ` · ${rupees(saved)} less interest` : ''}`
+                          : saved > 0
+                            ? `Same end month · ${rupees(saved)} less interest`
+                            : 'Same end month. Slide a bit more.'}
                     </p>
                   </div>
                 ) : (
-                  <button type="button" className="mt-3 flex items-center gap-1 text-[13.5px] font-semibold text-accent-ink" onClick={() => { setExtra(1000); setWhatIf(d.id); }}>
+                  <button type="button" className="mt-3 flex items-center gap-1 text-[13.5px] font-semibold text-accent-ink" onClick={() => { setExtra(startExtra()); setWhatIf(d.id); }}>
                     What if I pay extra? <Icon name="chevron" size={15} />
                   </button>
                 )}

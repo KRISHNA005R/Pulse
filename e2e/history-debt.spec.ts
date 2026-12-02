@@ -19,7 +19,7 @@ async function openDebt(page: Page, change?: string) {
   if (change) await setState(page, change);
   await page.locator('nav').getByRole('button', { name: 'You' }).first().click();
   await page.getByRole('button', { name: /^(Debt|Loans)/ }).first().click();
-  await expect(page.getByText('Education loan · SBI')).toBeVisible();
+  await expect(page.getByTestId('debt-left').first()).toBeVisible();
 }
 
 // ---------- Spending history ----------
@@ -88,13 +88,79 @@ test('debt: EMI, next date and rate as three chips', async ({ page }) => {
   await expect(page.getByTestId('chip-rate')).toContainText(`${d.rate}%`);
 });
 
-test('debt: the next EMI is a two-colour bar (off the loan vs interest), not a sentence', async ({ page }) => {
+test('debt: the next EMI split is one short line (off the loan, interest)', async ({ page }) => {
   await openDebt(page);
-  const split = page.getByTestId('emi-split');
-  await expect(split).toBeVisible();
-  await expect(split.getByText('Off the loan')).toBeVisible();
-  await expect(split.getByText('Interest')).toBeVisible();
+  const parts = page.getByTestId('emi-parts');
+  await expect(parts).toContainText('off the loan');
+  await expect(parts).toContainText('interest');
   await expect(page.getByText(/PULSE records/)).toHaveCount(0);
+});
+
+// Two real loans on 2 Dec: an iPhone on 0% EMI (₹3,413) and ₹60,000 lent by a friend (₹30,000 on the 12th).
+const TWO_LOANS = `
+  s.debts = [
+    { id: 'iph', name: 'Iphone 16', lender: 'Bajaj', kind: 'personal-loan', remaining: 10227, minPayment: 3413, dueDay: 2, rate: 0, autoDebit: true, nextDate: '2026-12-02' },
+    { id: 'pap', name: 'Pappu', lender: 'Personal', kind: 'personal-loan', remaining: 60000, minPayment: 30000, dueDay: 12, rate: 0, autoDebit: true, nextDate: '2026-12-12' },
+  ];
+`;
+test('debt: ends on the last EMI date (12 Dec + 12 Jan = January), with EMIs left', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-02T12:00:00+05:30') });
+  await openDebt(page, TWO_LOANS);
+  const pappu = page.locator('article', { hasText: 'Pappu' });
+  await expect(pappu.getByTestId('debt-free-date')).toHaveText('January 2027');
+  await expect(pappu.getByTestId('emis-left')).toHaveText('2 EMIs left');
+});
+
+test('debt: paying extra on a 0% loan never shows negative interest', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-02T12:00:00+05:30') });
+  await openDebt(page, TWO_LOANS);
+  const pappu = page.locator('article', { hasText: 'Pappu' });
+  await pappu.getByRole('button', { name: /What if I pay extra/ }).click();
+  const result = pappu.getByTestId('what-if-result');
+  // Opens on the smallest extra that ends it sooner: +₹30,000 → one EMI on 12 Dec.
+  await expect(result).toHaveText('Debt-free by December 2026 · 1 EMI fewer');
+  await pappu.getByRole('slider').fill('1000');
+  await expect(result).toHaveText('Same end month. Slide a bit more.');
+  await expect(page.getByText(/₹-|-₹|less interest/)).toHaveCount(0);
+});
+
+test('debt: swiping away an EMI asks first, and the loan stays right after deleting', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-02T12:00:00+05:30') });
+  await openDemo(page);
+  // The 2 Dec EMI was recorded: ₹6,814 left, next EMI 2 Jan, debt-free February.
+  await setState(page, `${TWO_LOANS}
+    const d = s.debts[0];
+    d.remaining = 6814; d.nextDate = '2027-01-02';
+    s.transactions.unshift({ id: 'emi-iph-2026-12-02', merchant: 'Iphone 16 EMI', amount: 3413, type: 'expense', category: 'bills', date: '2026-12-02', account: s.accounts[0].id, recurring: true, status: 'completed', debtId: 'iph', principal: 3413, notes: 'Auto-debit' });
+    s.accounts[0].balance -= 3413;
+  `);
+  await page.locator('nav').getByRole('button', { name: 'Activity' }).first().click();
+  const li = page.locator('li', { has: page.getByText('Iphone 16 EMI', { exact: true }) }).first();
+  // Swipe it left and tap Delete.
+  const b = (await li.getByRole('button').last().boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  const y = b.y + b.height / 2;
+  const x0 = b.x + b.width - 20;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+  for (let i = 1; i <= 14; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 - (150 * i) / 14, y }] });
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(120);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await li.getByRole('button', { name: 'Delete' }).click();
+  // Nothing deleted yet: it asks, and says what happens to the loan.
+  expect((await state(page)).transactions.some((t: { id: string }) => t.id === 'emi-iph-2026-12-02')).toBe(true);
+  await expect(page.getByTestId('delete-question')).toHaveText('Delete this EMI? ₹3,413 goes back on Iphone 16, and this EMI is due again.');
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  const s = await state(page);
+  const d = s.debts.find((x) => x.id === 'iph')!;
+  expect(d.remaining).toBe(10227);
+  expect(d.nextDate).toBe('2026-12-02'); // due again, not skipped to January
+  // The loan still ends in February.
+  await page.locator('nav').getByRole('button', { name: 'You' }).first().click();
+  await page.getByRole('button', { name: /^(Debt|Loans)/ }).first().click();
+  await expect(page.locator('article', { hasText: 'Iphone 16' }).getByTestId('debt-free-date')).toHaveText('February 2027');
 });
 
 test('debt: debt-free date up front; the extra-payment slider opens only when asked', async ({ page }) => {
@@ -104,8 +170,7 @@ test('debt: debt-free date up front; the extra-payment slider opens only when as
   await page.getByRole('button', { name: /What if I pay extra/ }).click();
   const slider = page.getByRole('slider');
   await expect(slider).toBeVisible();
-  await slider.fill('2000');
-  await expect(page.getByText(/sooner/)).toBeVisible();
+  await expect(page.getByTestId('what-if-result')).toContainText(/Debt-free by \w+ \d{4} · \d+ EMIs? fewer/);
 });
 
 test('debt: a manual loan shows "Mark as paid" next to "Paid early / extra"', async ({ page }) => {

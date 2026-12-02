@@ -71,7 +71,7 @@ function SheetFor({ spec, z }: { spec: SheetSpec; z: number }) {
     case 'tx':
       return (
         <Sheet title="Transaction" onClose={close} z={z}>
-          <TransactionDetail id={spec.id} onClose={close} />
+          <TransactionDetail id={spec.id} onClose={close} askDelete={spec.askDelete} />
         </Sheet>
       );
     case 'afford':
