@@ -37,6 +37,10 @@ jobs:
       - name: Install the test browser
         run: npx playwright install --with-deps chromium
 
+      # The Meet test films a QR code for the fake camera with ffmpeg.
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
       - name: Browser tests (local server, throwaway data, no outside calls)
         run: npm run e2e
         env:
