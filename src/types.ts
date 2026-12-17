@@ -424,6 +424,8 @@ export interface Settings {
   paydaySeen?: string;
   /** PULSE Rewind offer dismissed: 'YYYY-MM' (last month's, shown in the first week) or 'YYYY-MM:soon' (month-end). */
   rewindSeen?: string;
+  /** The year whose PULSE Wrapped was watched or dismissed ("2026"). */
+  wrappedSeen?: string;
   /** Which reminders this person wants. Whether a device actually gets them is per device (lib/reminders.ts). */
   reminders?: ReminderPrefs;
 }

@@ -21,11 +21,19 @@
 //   news/day/<YYYY-MM-DD>/<i>    -> { at }  one of that India day's PER_DAY sending slots, taken
 //                                           once (onlyIfNew), so two presses can't go past the cap
 import type { Account, AuthStore } from './auth';
-import { EMAIL, SITE, announceEmail, esc, type Mail } from './emails';
+import { EMAIL, SITE, announceEmail, esc, wrappedEmail, type Mail } from './emails';
 import { checkAdmin } from './admin';
 
-export { announceEmail };
-export const CAMPAIGN = 'bhisi-gullak-2026-10';
+export { announceEmail, wrappedEmail };
+
+/** Every email PULSE has sent to everyone. `opens`: the India day it may go out from (sending before is refused). */
+export const CAMPAIGNS: Record<string, { email: (name: string, unsubUrl: string) => Mail; opens?: string; label: string }> = {
+  'bhisi-gullak-2026-10': { email: announceEmail, label: 'Bhisi and Gullak' },
+  'wrapped-2026': { email: (name, unsub) => wrappedEmail(name, unsub, 2026), opens: '2026-12-26', label: 'Wrapped 2026' },
+};
+export const BHISI_CAMPAIGN = 'bhisi-gullak-2026-10';
+/** The current one: what the stats page shows and the daily run sends. */
+export const CAMPAIGN = 'wrapped-2026';
 const PER_RUN = 80;
 const PER_DAY = 90;
 /** Resend's batch API takes at most 100 emails per call. */
@@ -46,6 +54,8 @@ export interface AnnounceCtx {
   perRun?: number;
   perDay?: number;
   now?: Date;
+  /** Which email this run is about (default: CAMPAIGN). The stats page can also pick one with ?campaign=. */
+  campaign?: string;
 }
 
 type Person = { uid: string; email: string; name: string };
@@ -105,7 +115,7 @@ async function people(store: AuthStore): Promise<Person[]> {
 
 const keys = async (store: AuthStore, prefix: string) => new Set((await store.list({ prefix })).blobs.map((b) => b.key.slice(prefix.length)));
 
-async function overview(ctx: AnnounceCtx, campaign = CAMPAIGN) {
+async function overview(ctx: AnnounceCtx, campaign = ctx.campaign ?? CAMPAIGN) {
   const { store } = ctx;
   const all = await people(store);
   const [off, claimed, failed] = await Promise.all([keys(store, 'news/off/'), keys(store, `news/${campaign}/claim/`), keys(store, `news/${campaign}/fail/`)]);
@@ -119,7 +129,9 @@ async function overview(ctx: AnnounceCtx, campaign = CAMPAIGN) {
     today,
     body: {
       campaign,
-      subject: announceEmail('', '').subject,
+      label: CAMPAIGNS[campaign]?.label ?? campaign,
+      opens: CAMPAIGNS[campaign]?.opens ?? null,
+      subject: (CAMPAIGNS[campaign]?.email ?? announceEmail)('', '').subject,
       total: all.length,
       sent: [...claimed].filter((u) => !failed.has(u)).length,
       failed: failed.size,
@@ -160,6 +172,58 @@ async function trySend(ctx: AnnounceCtx, mails: { to: string; mail: Mail }[]) {
   }
 }
 
+const LIMIT = (perDay: number) => `Today’s limit of ${perDay} announcement emails is reached. Press again tomorrow.`;
+
+/**
+ * Sends the next batch of a campaign: used by the stats page's Send button and by the daily run
+ * (netlify/functions/announce-cron.ts). Refused before the campaign's day, before a test copy went
+ * out, and with Resend's test sender.
+ */
+export async function sendNext(ctx: AnnounceCtx): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { store } = ctx;
+  const campaign = ctx.campaign ?? CAMPAIGN;
+  const def = CAMPAIGNS[campaign];
+  if (!def) return { status: 400, body: { error: 'Unknown campaign.' } };
+  if (!ctx.send) return { status: 503, body: { error: 'Email is off: RESEND_API_KEY and a sender (AUTH_FROM or FEEDBACK_FROM) are needed in Netlify.' } };
+  const o = await overview(ctx, campaign);
+  const perDay = ctx.perDay ?? PER_DAY;
+  if (def.opens && o.today < def.opens) return { status: 409, body: { ...o.body, error: `This one goes out from ${def.opens}. Send yourself the test copy until then.` } };
+  if (ctx.canBroadcast === false) return { status: 503, body: { error: 'The sender is Resend’s test address, which only delivers to you. Verify pulsemoney.in in Resend and set AUTH_FROM (e.g. PULSE <hello@pulsemoney.in>) in Netlify first.' } };
+  if (!o.body.tested) return { status: 409, body: { ...o.body, error: 'Send yourself the test copy first, and check it in your inbox.' } };
+  const room = perDay - o.used;
+  if (room <= 0) return { status: 429, body: { ...o.body, error: LIMIT(perDay) } };
+  const take = Math.min(perRun(ctx), room);
+  const at = (ctx.now ?? new Date()).toISOString();
+  const batch: Person[] = [];
+  let full = false;
+  for (const p of o.pending) {
+    if (batch.length >= take) break;
+    const res = (await store.setJSON(`news/${campaign}/claim/${p.uid}`, { at }, { onlyIfNew: true })) as { modified?: boolean } | undefined;
+    if (res?.modified === false) continue; // another press got this person first
+    // Each email also needs one of today's slots; when they're gone, hand the person back and stop.
+    if (!(await takeSlot(store, o.today, o.used + batch.length, perDay, at))) {
+      await store.delete(`news/${campaign}/claim/${p.uid}`);
+      full = true;
+      break;
+    }
+    batch.push(p);
+  }
+  if (!batch.length) {
+    const now = await overview(ctx, campaign);
+    return full ? { status: 429, body: { ...now.body, sent: 0, failed: 0, error: LIMIT(perDay) } } : { status: 200, body: { ...now.body, sent: 0, failed: 0 } };
+  }
+  const mails = await Promise.all(
+    batch.map(async (p) => {
+      const link = await unsubUrl(store, p.uid);
+      return { to: p.email, mail: withHeaders(def.email(p.name, link), link, ctx.owner) };
+    }),
+  );
+  const ok = await trySend(ctx, mails);
+  if (!ok) await Promise.all(batch.map((p) => store.setJSON(`news/${campaign}/fail/${p.uid}`, { at })));
+  const after = await overview(ctx, campaign);
+  return { status: ok ? 200 : 502, body: { ...after.body, ok, sent: ok ? batch.length : 0, failed: ok ? 0 : batch.length, totalSent: after.body.sent, totalFailed: after.body.failed } };
+}
+
 export async function handleAnnounce(req: Request, ctx: AnnounceCtx): Promise<Response> {
   const url = new URL(req.url);
   const { store } = ctx;
@@ -177,78 +241,52 @@ export async function handleAnnounce(req: Request, ctx: AnnounceCtx): Promise<Re
   const denied = await checkAdmin(req, ctx.keyHash, store);
   if (denied) return denied;
 
+  const body = req.method === 'POST' ? ((await req.json().catch(() => null)) as { action?: string; campaign?: string } | null) : null;
+  const asked = url.searchParams.get('campaign') ?? body?.campaign;
+  if (asked && !CAMPAIGNS[asked]) return json({ error: 'Unknown campaign.' }, 400);
+  const campaign = asked ?? ctx.campaign ?? CAMPAIGN;
+  const def = CAMPAIGNS[campaign];
+  const cx: AnnounceCtx = { ...ctx, campaign };
+
   if (req.method === 'GET') {
-    if (url.searchParams.has('status')) return json((await overview(ctx)).body);
+    if (url.searchParams.has('status')) return json((await overview(cx)).body);
     if (url.searchParams.has('preview')) {
-      const html = announceEmail('Krishna', `${SITE}/api/announce?u=preview&t=preview`).html;
+      const html = def.email('Krishna', `${SITE}/api/announce?u=preview&t=preview`).html;
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
     }
     return json({ error: 'bad request' }, 400);
   }
   if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405);
 
-  const body = (await req.json().catch(() => null)) as { action?: string } | null;
   const action = body?.action;
   if (action !== 'test' && action !== 'send' && action !== 'retry') return json({ error: 'bad request' }, 400);
 
   // Put the people from a failed batch back in the queue, so the next press sends to them.
   if (action === 'retry') {
-    const failed = await keys(store, `news/${CAMPAIGN}/fail/`);
+    const failed = await keys(store, `news/${campaign}/fail/`);
     await Promise.all([...failed].map(async (uid) => {
-      await store.delete(`news/${CAMPAIGN}/claim/${uid}`);
-      await store.delete(`news/${CAMPAIGN}/fail/${uid}`);
+      await store.delete(`news/${campaign}/claim/${uid}`);
+      await store.delete(`news/${campaign}/fail/${uid}`);
     }));
-    return json({ ...(await overview(ctx)).body, retried: failed.size });
+    return json({ ...(await overview(cx)).body, retried: failed.size });
   }
   if (!ctx.send) return json({ error: 'Email is off: RESEND_API_KEY and a sender (AUTH_FROM or FEEDBACK_FROM) are needed in Netlify.' }, 503);
 
-  const o = await overview(ctx);
-  const perDay = ctx.perDay ?? PER_DAY;
-  const room = perDay - o.used;
-  if (room <= 0) return json({ ...o.body, error: `Today’s limit of ${perDay} announcement emails is reached. Press again tomorrow.` }, 429);
-
   if (action === 'test') {
+    const o = await overview(cx);
+    const perDay = ctx.perDay ?? PER_DAY;
+    if (perDay - o.used <= 0) return json({ ...o.body, error: LIMIT(perDay) }, 429);
     if (!EMAIL.test(ctx.owner)) return json({ error: 'FEEDBACK_TO is not a valid email address.' }, 400);
     const me = o.all.find((p) => p.email.toLowerCase() === ctx.owner.toLowerCase());
     const link = await unsubUrl(store, me?.uid ?? 'owner-test');
-    if (!(await takeSlot(store, o.today, o.used, perDay, (ctx.now ?? new Date()).toISOString()))) return json({ ...o.body, error: `Today’s limit of ${perDay} announcement emails is reached. Press again tomorrow.` }, 429);
-    const ok = await trySend(ctx, [{ to: ctx.owner, mail: withHeaders(announceEmail(me?.name ?? 'Krishna', link), link, '') }]);
+    if (!(await takeSlot(store, o.today, o.used, perDay, (ctx.now ?? new Date()).toISOString()))) return json({ ...o.body, error: LIMIT(perDay) }, 429);
+    const ok = await trySend(ctx, [{ to: ctx.owner, mail: withHeaders(def.email(me?.name ?? 'Krishna', link), link, '') }]);
     if (!ok) return json({ ok: false, error: 'Resend did not accept the test email. Check the Netlify function log.' }, 502);
-    await store.setJSON(`news/${CAMPAIGN}/test`, { at: (ctx.now ?? new Date()).toISOString() });
+    await store.setJSON(`news/${campaign}/test`, { at: (ctx.now ?? new Date()).toISOString() });
     return json({ ok: true, to: ctx.owner });
   }
 
   // action === 'send'
-  if (ctx.canBroadcast === false) return json({ error: 'The sender is Resend’s test address, which only delivers to you. Verify pulsemoney.in in Resend and set AUTH_FROM (e.g. PULSE <hello@pulsemoney.in>) in Netlify first.' }, 503);
-  if (!o.body.tested) return json({ error: 'Send yourself the test copy first, and check it in your inbox.' }, 409);
-  const take = Math.min(perRun(ctx), room);
-  const at = (ctx.now ?? new Date()).toISOString();
-  const batch: Person[] = [];
-  let full = false;
-  for (const p of o.pending) {
-    if (batch.length >= take) break;
-    const res = (await store.setJSON(`news/${CAMPAIGN}/claim/${p.uid}`, { at }, { onlyIfNew: true })) as { modified?: boolean } | undefined;
-    if (res?.modified === false) continue; // another press got this person first
-    // Each email also needs one of today's slots; when they're gone, hand the person back and stop.
-    if (!(await takeSlot(store, o.today, o.used + batch.length, perDay, at))) {
-      await store.delete(`news/${CAMPAIGN}/claim/${p.uid}`);
-      full = true;
-      break;
-    }
-    batch.push(p);
-  }
-  if (!batch.length) {
-    const now = await overview(ctx);
-    return full ? json({ ...now.body, sent: 0, failed: 0, error: `Today’s limit of ${perDay} announcement emails is reached. Press again tomorrow.` }, 429) : json({ ...now.body, sent: 0, failed: 0 });
-  }
-  const mails = await Promise.all(
-    batch.map(async (p) => {
-      const link = await unsubUrl(store, p.uid);
-      return { to: p.email, mail: withHeaders(announceEmail(p.name, link), link, ctx.owner) };
-    }),
-  );
-  const ok = await trySend(ctx, mails);
-  if (!ok) await Promise.all(batch.map((p) => store.setJSON(`news/${CAMPAIGN}/fail/${p.uid}`, { at })));
-  const after = await overview(ctx);
-  return json({ ...after.body, ok, sent: ok ? batch.length : 0, failed: ok ? 0 : batch.length, totalSent: after.body.sent, totalFailed: after.body.failed }, ok ? 200 : 502);
+  const r = await sendNext(cx);
+  return json(r.body, r.status);
 }

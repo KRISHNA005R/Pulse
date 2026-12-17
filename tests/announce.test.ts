@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { announceEmail, CAMPAIGN, handleAnnounce, type AnnounceCtx } from '../netlify/lib/announce';
+import { announceEmail, BHISI_CAMPAIGN as CAMPAIGN, handleAnnounce, type AnnounceCtx } from '../netlify/lib/announce';
 import { sha256 } from '../netlify/functions/stats';
 import type { Mail } from '../netlify/lib/emails';
 import { memStore } from './memstore';
@@ -36,6 +36,7 @@ async function setup(opts: { people?: [string, string][]; perRun?: number; perDa
     perRun: opts.perRun,
     perDay: opts.perDay,
     now: new Date('2026-10-24T08:00:00Z'),
+    campaign: CAMPAIGN,
   };
   const call = async (method: 'GET' | 'POST', query = '', body?: unknown, key: string | null = KEY) =>
     handleAnnounce(

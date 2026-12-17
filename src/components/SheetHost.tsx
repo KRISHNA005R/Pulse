@@ -48,6 +48,7 @@ const PlanForm = lazyNamed(() => import('./Forms'), 'PlanForm');
 const SettleForm = lazyNamed(() => import('./Forms'), 'SettleForm');
 const SubscriptionForm = lazyNamed(() => import('./Forms'), 'SubscriptionForm');
 const RewindStory = lazyNamed(() => import('./Rewind'), 'RewindStory');
+const WrappedStory = lazyNamed(() => import('./Wrapped'), 'WrappedStory');
 const CommandBar = lazyNamed(() => import('./CommandBar'), 'CommandBar');
 const MoneyRecap = lazyNamed(() => import('./MoneyRecap'), 'MoneyRecap');
 
@@ -320,6 +321,12 @@ function SheetFor({ spec, z }: { spec: SheetSpec; z: number }) {
       return (
         <Sheet title="Paid early or extra" onClose={close} size="sm" z={z}>
           <DebtEarlyForm debtId={spec.debtId} onDone={close} />
+        </Sheet>
+      );
+    case 'wrapped':
+      return (
+        <Sheet title="PULSE Wrapped" onClose={close} z={z}>
+          <WrappedStory year={spec.year} />
         </Sheet>
       );
     case 'rewind':

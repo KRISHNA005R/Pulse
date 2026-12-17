@@ -59,6 +59,7 @@ export type SheetSpec =
   | { type: 'auth-nudge' }
   | { type: 'member-card' }
   | { type: 'rewind'; month?: string }
+  | { type: 'wrapped'; year?: number }
   | { type: 'receipt' }
   | { type: 'command'; query?: string }
   | { type: 'recap'; month?: string }

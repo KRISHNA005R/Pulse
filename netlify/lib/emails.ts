@@ -343,3 +343,55 @@ export function announceEmail(name: string, unsubUrl: string): Mail {
     text,
   };
 }
+
+/** PULSE Wrapped: the year-end email to everyone. A teaser only: the numbers live on each phone
+ * (PULSE can't read anyone's money), so the button opens the Wrapped stories in the app. */
+export function wrappedEmail(name: string, unsubUrl: string, year = 2026): Mail {
+  const first = name.trim().split(/\s+/)[0] || 'there';
+  const open = `${SITE}/?action=wrapped&year=${year}&source=wrapped-email`;
+  const row = (emoji: string, title: string, line: string) =>
+    `<tr><td width="44" valign="top" style="padding:0 0 12px;font-size:24px;line-height:1.2">${emoji}</td><td valign="top" style="padding:0 0 12px"><p class="e-ink" style="margin:0;font-family:${BODY};font-size:15.5px;font-weight:700;color:${C.ink}">${title}</p><p class="e-ink2" style="margin:2px 0 0;font-family:${BODY};font-size:14.5px;line-height:1.45;color:${C.ink2}">${line}</p></td></tr>`;
+  const body =
+    `<a href="${esc(open)}" target="_blank" style="text-decoration:none"><img src="${SITE}/email/wrapped-${year}.png" width="508" alt="PULSE Wrapped ${year}" style="display:block;width:100%;max-width:508px;height:auto;border:0;border-radius:18px;margin:0 auto 22px"></a>` +
+    p(`Hey ${esc(first)} 👋`, C.ink) +
+    h1(`Your ${year} Wrapped is here 🎁`) +
+    p(`Your whole year in money, in a few slides. Ngl, some of it might surprise you.`) +
+    `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:6px 0 10px">` +
+    row('🍜', 'Where your year went', 'The one thing that ate most of your money.') +
+    row('🛵', 'Your ride or die', 'The app or place you kept going back to.') +
+    row('🧘', 'Your habits', 'No-spend days, your longest streak, your spendiest day.') +
+    row('🔮', 'Your money personality', 'Quiet Saver? Zen Monk? Foodie? Find out.') +
+    `</table>` +
+    button('Unwrap it 🎁', esc(open)) +
+    `<div class="e-sunk" style="margin:14px 0 0;padding:14px 16px;border-radius:16px;background:${C.soft}"><p class="e-ink2" style="margin:0;font-family:${BODY};font-size:14px;line-height:1.5;color:${C.ink2}">🔒 It’s worked out on your phone, so only you see it. Then share your card to your story: it never shows an amount.</p></div>` +
+    `<p class="e-ink" style="margin:20px 0 0;font-family:${BODY};font-size:15px;font-weight:700;color:${C.ink}">Krishna<br><span class="e-ink3" style="font-weight:400;color:${C.ink3}">PULSE</span></p>`;
+  const text = [
+    `Hey ${first},`,
+    '',
+    `Your ${year} Wrapped is here.`,
+    'Your whole year in money, in a few slides:',
+    '- Where your year went',
+    '- Your ride or die (the app or place you kept going back to)',
+    '- Your habits: no-spend days, your longest streak, your spendiest day',
+    '- Your money personality',
+    '',
+    `Unwrap it: ${open}`,
+    '',
+    'It’s worked out on your phone, so only you see it. Your share card never shows an amount.',
+    '',
+    'Krishna',
+    'PULSE',
+    '',
+    `You’re getting this because you have a PULSE account. Unsubscribe: ${unsubUrl}`,
+  ].join('\n');
+  return {
+    subject: `Your ${year} Wrapped is here`,
+    html: shell({
+      preheader: 'Your year in money: top spend, ride or die, habits and your money personality.',
+      tag: `Wrapped ${year}`,
+      body,
+      footer: `You’re getting this because you have a PULSE account.<br><a href="${esc(unsubUrl)}" class="e-ink3" style="color:${C.ink3}">Unsubscribe</a> · <a href="${SITE}" class="e-ink3" style="color:${C.ink3}">pulsemoney.in</a>`,
+    }),
+    text,
+  };
+}

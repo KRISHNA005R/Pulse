@@ -343,11 +343,17 @@ function Shell() {
       ui.openSheet({ type: 'gullak-form' });
     }
     if (action === 'feedback') ui.resetTo('you', { name: 'feedback' });
+    // The Wrapped email's "Unwrap it" button: /?action=wrapped&year=2026.
+    if (action === 'wrapped') {
+      const y = Number(q.get('year'));
+      ui.openSheet({ type: 'wrapped', ...(y >= 2025 && y <= 2100 ? { year: y } : {}) });
+    }
     q.delete('action');
     q.delete('tab');
     q.delete('source');
     q.delete('amount');
     q.delete('note');
+    q.delete('year');
     const rest = q.toString();
     history.replaceState(history.state, '', location.pathname + (rest ? `?${rest}` : '') + location.hash);
     // eslint-disable-next-line react-hooks/exhaustive-deps

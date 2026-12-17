@@ -7,6 +7,7 @@ import { useUI } from '../store/ui';
 import { buildInsights } from '../lib/insights';
 import { pickDaily } from '../lib/rotate';
 import { RewindOffer } from '../components/Rewind';
+import { WrappedOffer } from '../components/Wrapped';
 import { detections, personBalances, socialTotals, upcoming } from '../lib/finance';
 import { FriendNewsCard } from '../components/Friends';
 import { addDays, daysBetween, fmtDate, greeting, relDay, rupees } from '../lib/format';
@@ -42,6 +43,7 @@ export function HomeScreen() {
   return (
     <div className="flex flex-col gap-8">
       <PaydayCard />
+      <WrappedOffer />
       <RewindOffer />
       <PaydayWin />
       <NewStuffCard />
