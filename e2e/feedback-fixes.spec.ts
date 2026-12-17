@@ -114,7 +114,7 @@ test('safe-to-spend: shown as it is (no counting up through wrong amounts), and 
   await hero.click();
   const sheet = page.getByRole('dialog').last();
   await expect(sheet.getByText(/comes from your next pay/)).toHaveCount(0);
-  await expect(sheet.getByText(/About 3% of your income, for surprises/)).toBeVisible();
+  await expect(sheet.getByText(/About 3% of your income. Used when safe to spend runs out/)).toBeVisible();
   await expect(sheet.getByText(/A missing bill makes this too high/)).toBeVisible();
 });
 

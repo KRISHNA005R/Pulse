@@ -26,7 +26,7 @@ async function at(page: Page, day: string) {
 test('Home offers the Wrapped from 26 Dec; it plays through to the share card', async ({ page }) => {
   await at(page, '2026-12-26');
   const offer = page.getByTestId('wrapped-offer');
-  await expect(offer).toContainText('Your 2026 Wrapped is here');
+  await expect(offer).toContainText('Your 2026 Wrapped');
   await offer.getByRole('button', { name: /Unwrap it/ }).click();
   const slide = page.getByTestId('wrapped-slide');
   await expect(slide).toHaveAttribute('data-slide', 'open');

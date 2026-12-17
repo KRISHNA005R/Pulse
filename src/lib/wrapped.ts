@@ -30,11 +30,17 @@ export interface Wrapped {
   gullaks: number;
   splits: number;
   splitPeople: number;
-  persona: { name: string; emoji: string; line: string };
+  persona: { name: string; emoji: string; line: string; art: ArtKey };
+  /** The picture for the top spend slide. */
+  topArt: ArtKey;
   chips: string[];
 }
 
 const MIN_LOGGED = 20;
+
+/** The pictures Wrapped uses (lib/wrappedArtFiles.ts says which file each one is). */
+export type ArtKey = 'opener' | 'food' | 'shopping' | 'travel' | 'fun' | 'ride' | 'calendar' | 'zen' | 'trophy' | 'saver' | 'grinder' | 'goal' | 'main';
+const CAT_ART: Record<string, ArtKey> = { food: 'food', delivery: 'food', groceries: 'food', shopping: 'shopping', transport: 'travel', travel: 'travel', entertainment: 'fun' };
 const WEEKDAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -133,33 +139,34 @@ export function buildWrapped(s: State, year: number): Wrapped {
   const cat = top[0]?.category;
   const persona =
     savedPct >= 20
-      ? { name: 'The Quiet Saver', emoji: '🤫', line: `Saved ${savedPct}% of what came in. No flex, just facts.` }
+      ? { name: 'The Quiet Saver', emoji: '🤫', line: `Saved ${savedPct}% of what came in. No flex, just facts.`, art: 'saver' as ArtKey }
       : noSpendDays >= Math.max(60, days * 0.4)
-        ? { name: 'The Zen Monk', emoji: '🧘', line: `${noSpendDays} days without spending a rupee. Unbothered.` }
+        ? { name: 'The Zen Monk', emoji: '🧘', line: `${noSpendDays} days without spending a rupee. Unbothered.`, art: 'zen' as ArtKey }
         : bestStreak >= 30
-          ? { name: 'The Daily Grinder', emoji: '🔥', line: `${bestStreak} days of logging in a row. Built different.` }
+          ? { name: 'The Daily Grinder', emoji: '🔥', line: `${bestStreak} days of logging in a row. Built different.`, art: 'grinder' as ArtKey }
           : cat === 'food' || cat === 'delivery'
-            ? { name: 'The Foodie', emoji: '🍜', line: 'Your heart (and money) belongs to food. Valid.' }
+            ? { name: 'The Foodie', emoji: '🍜', line: 'Your heart (and money) belongs to food. Valid.', art: 'food' as ArtKey }
             : cat === 'travel' || cat === 'transport'
-              ? { name: 'The Wanderer', emoji: '✈️', line: 'Always on the move. Main character on the road.' }
+              ? { name: 'The Wanderer', emoji: '✈️', line: 'Always on the move. Main character on the road.', art: 'travel' as ArtKey }
               : cat === 'shopping'
-                ? { name: 'The Cart Collector', emoji: '🛍️', line: 'Add to cart? Say less.' }
+                ? { name: 'The Cart Collector', emoji: '🛍️', line: 'Add to cart? Say less.', art: 'shopping' as ArtKey }
                 : cat === 'entertainment'
-                  ? { name: 'The Plan Maker', emoji: '🎉', line: 'Never missed a plan. The group chat thanks you.' }
+                  ? { name: 'The Plan Maker', emoji: '🎉', line: 'Never missed a plan. The group chat thanks you.', art: 'fun' as ArtKey }
                   : plansDone + gullaks > 0
-                    ? { name: 'The Goal Getter', emoji: '🎯', line: 'Set it, saved it, done.' }
-                    : { name: 'The Main Character', emoji: '🌟', line: 'You showed up for your money this year.' };
+                    ? { name: 'The Goal Getter', emoji: '🎯', line: 'Set it, saved it, done.', art: 'goal' as ArtKey }
+                    : { name: 'The Main Character', emoji: '🌟', line: 'You showed up for your money this year.', art: 'main' as ArtKey };
 
+  // Short plain lines for the share card's stickers.
   const chips = [
-    `${persona.emoji} ${persona.name.replace(/^The /, '')}`,
-    ...(top[0] ? [`${top[0].emoji} ${top[0].pct}% ${top[0].name.toLowerCase()}`] : []),
-    `🧘 ${noSpendDays} no-spend ${noSpendDays === 1 ? 'day' : 'days'}`,
-    `🔥 ${bestStreak}-day streak`,
-    ...(savedPct >= 5 ? [`🏆 saved ${savedPct}%`] : []),
-    ...(places[0] ? [`🛵 ${places[0].name} ×${places[0].count}`] : []),
+    ...(top[0] ? [`${top[0].pct}% ${top[0].name.toLowerCase()}`] : []),
+    `${noSpendDays} no-spend ${noSpendDays === 1 ? 'day' : 'days'}`,
+    ...(bestStreak >= 2 ? [`${bestStreak}-day streak`] : []),
+    ...(savedPct >= 5 ? [`saved ${savedPct}%`] : []),
+    ...(places[0] ? [`${places[0].name} ×${places[0].count}`] : []),
   ].filter((c, i, a) => a.indexOf(c) === i);
+  const topArt: ArtKey = (cat && CAT_ART[cat]) || 'main';
 
-  return { year, partial, days, logged: logged.length, enough: logged.length >= MIN_LOGGED, top, places, months, peak, calm, noSpendDays, bestStreak, spendiestDay, savedPct, plansDone, gullaks, splits: splitList.length, splitPeople, persona, chips };
+  return { year, partial, days, logged: logged.length, enough: logged.length >= MIN_LOGGED, top, places, months, peak, calm, noSpendDays, bestStreak, spendiestDay, savedPct, plansDone, gullaks, splits: splitList.length, splitPeople, persona, topArt, chips };
 }
 
 /** Home: offer the Wrapped while it's out and not watched yet. */
