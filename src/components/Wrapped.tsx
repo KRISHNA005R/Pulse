@@ -332,7 +332,8 @@ function Slide({ w, id, i, n, name }: { w: Wrapped; id: SlideId; i: number; n: n
           </At>
         )}
         <At x={34} y={56} w={70} z={3}>
-          <Art k="zen" />
+          {/* The Zen Monk's own picture is saved for the personality slide. */}
+          <Art k={w.persona.art === 'zen' ? 'grinder' : 'zen'} />
         </At>
       </Frame>
     );
@@ -412,6 +413,11 @@ export function WrappedStory({ year }: { year?: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [canShare, setCanShare] = useState(false);
   const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  // Fetch this person's pictures up front, so no slide pops in late.
+  useEffect(() => {
+    for (const k of new Set<ArtKey>(['opener', w.topArt, 'ride', 'calendar', w.persona.art === 'zen' ? 'grinder' : 'zen', 'trophy', w.persona.art])) new Image().src = ART[k];
+  }, [w.topArt, w.persona.art]);
 
   // Opening it counts as watched, so the Home card goes away.
   useEffect(() => {

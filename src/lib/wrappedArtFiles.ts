@@ -1,21 +1,20 @@
 // Which picture each part of PULSE Wrapped shows. All in the PULSE illustration style (young Indian
 // people, grainy print texture, faceted shading, on transparent backgrounds).
-// Until a Wrapped picture of its own is added in public/illustrations/wrapped/, an existing PULSE
-// illustration stands in: when one arrives, point its line at the new file.
+// Each one in public/illustrations/wrapped/. To swap one, replace its file (same name).
 import type { ArtKey } from './wrapped';
 
 export const ART: Record<ArtKey, string> = {
-  opener: '/illustrations/rewind-opener.webp',
-  food: '/illustrations/activity-chai.webp',
-  shopping: '/illustrations/payday-salary.webp',
-  travel: '/illustrations/goal-reached.webp',
-  fun: '/illustrations/splits.webp',
-  ride: '/illustrations/payday-salary.webp',
-  calendar: '/illustrations/calendar.webp',
-  zen: '/illustrations/activity-chai.webp',
-  trophy: '/illustrations/payday-win.webp',
-  saver: '/illustrations/gullak.webp',
-  grinder: '/illustrations/payday-salary.webp',
-  goal: '/illustrations/goal-reached.webp',
-  main: '/illustrations/payday-win.webp',
+  opener: '/illustrations/wrapped/opener.webp',
+  food: '/illustrations/wrapped/food.webp',
+  shopping: '/illustrations/wrapped/shopping.webp',
+  travel: '/illustrations/wrapped/travel.webp',
+  fun: '/illustrations/wrapped/fun.webp',
+  ride: '/illustrations/wrapped/ride.webp',
+  calendar: '/illustrations/wrapped/calendar.webp',
+  zen: '/illustrations/wrapped/zen.webp',
+  trophy: '/illustrations/wrapped/trophy.webp',
+  saver: '/illustrations/wrapped/saver.webp',
+  grinder: '/illustrations/wrapped/grinder.webp',
+  goal: '/illustrations/wrapped/goal.webp',
+  main: '/illustrations/wrapped/main.webp',
 };
