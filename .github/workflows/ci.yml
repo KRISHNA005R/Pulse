@@ -14,7 +14,7 @@ jobs:
   test:
     # Pinned: "latest" moved to Ubuntu 26.04, where Playwright 1.56 can't install its browser.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45 # the browser tests alone take about 25 minutes now
     steps:
       - uses: actions/checkout@v4
 
