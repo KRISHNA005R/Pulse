@@ -1,6 +1,5 @@
-import type { State, Transaction } from '../types';
-import { isAuto } from './auto';
-import { applyMoney } from './finance';
+import type { State } from '../types';
+import { moneyEffects } from './finance';
 import { canCompress, deflate, fromB64Url, inflate, toB64Url, utf8 } from './codec';
 
 // ------------------------------------------------------------------
@@ -200,10 +199,11 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 type WithId = { id: string };
 
 /**
- * Running totals that every transaction nudges (account balances, money saved in a plan). When two
- * devices both move one, the moves add up instead of one overwriting the other.
+ * Totals that only change by hand, where two devices' changes add up (money held for this pay
+ * cycle). The money totals (balances, what's left on a loan, what's in a plan) are not merged at
+ * all: settleTotals works them out again from the merged entries.
  */
-const COUNTERS: Record<string, string[]> = { accounts: ['balance'], cards: ['balance'], plans: ['saved', 'cycleReserve'], debts: ['remaining'] };
+const COUNTERS: Record<string, string[]> = { plans: ['cycleReserve'] };
 /** Lists inside a record that only ever grow, like a plan's contributions: keep additions from both. */
 const APPEND: Record<string, string[]> = { plans: ['contributions'] };
 
@@ -241,29 +241,52 @@ function combine<T extends WithId>(kind: string, b: T | undefined, l: T, r: T, p
   return win as T;
 }
 
-/** Records whose running totals were added up from both devices in the merge under way. */
-let addedUp = new Set<string>();
-
 /**
- * Both devices recorded the same automatic entry (an EMI, a SIP, a bill, a payday) before they
- * synced. The entry itself merges into one, but where the two devices' changes to a balance were
- * added together it was counted twice. Take one copy back out of exactly those balances.
+ * The money totals, worked out again from the entries after a merge. Each device's total is split
+ * into "where it started" (the total minus everything its entries did) and the entries. The
+ * starting points are merged like any other value (changed on one side: that side wins), and the
+ * entries are already merged one by one (each entry once, by its id). So a total always equals
+ * start + the entries in the merged data, whatever happened: the same entry recorded on both
+ * phones, a sync cut off halfway (an old "last synced" copy), a first sync between two phones that
+ * both have entries, an entry deleted on one and edited on the other. Before this, totals were
+ * merged by adding up each side's change, which counted spending twice in those cases.
  */
-function undoDouble(out: State, tx: Transaction) {
-  const probe = structuredClone({ accounts: out.accounts, cards: out.cards, plans: out.plans, debts: out.debts }) as State;
-  applyMoney(probe, tx, 1);
-  for (const [kind, fields] of Object.entries(COUNTERS)) {
-    const now = (out as unknown as Record<string, WithId[]>)[kind] ?? [];
-    const then = (probe as unknown as Record<string, WithId[]>)[kind] ?? [];
-    now.forEach((rec, i) => {
-      if (!addedUp.has(`${kind}:${rec.id}`)) return;
-      const a = rec as unknown as Record<string, number>;
-      const b = then[i] as unknown as Record<string, number>;
-      for (const f of fields) {
-        const moved = (b[f] ?? 0) - (a[f] ?? 0);
-        if (moved) a[f] = Math.round(((a[f] ?? 0) - moved) * 100) / 100;
-      }
-    });
+const TOTALS: [kind: 'accounts' | 'cards' | 'debts' | 'plans', field: string, floor: boolean][] = [
+  ['accounts', 'balance', false],
+  ['cards', 'balance', false],
+  ['debts', 'remaining', true],
+  ['plans', 'saved', true],
+];
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const near = (a: number, b: number) => Math.abs(a - b) < 0.005;
+
+function settleTotals(out: State, base: State | null, local: State, remote: State, preferLocal: boolean) {
+  const FB = base ? moneyEffects(base) : null;
+  const FL = moneyEffects(local);
+  const FR = moneyEffects(remote);
+  const FO = moneyEffects(out);
+  const start = (s: State | null, F: Map<string, number> | null, kind: string, field: string, id: string): number | undefined => {
+    const rec = (s?.[kind as keyof State] as unknown as Record<string, unknown>[] | undefined)?.find((x) => x.id === id);
+    const v = rec?.[field];
+    return typeof v === 'number' && F ? r2(v - (F.get(`${kind}:${id}`) ?? 0)) : undefined;
+  };
+  for (const [kind, field, floor] of TOTALS) {
+    for (const rec of out[kind] as unknown as Record<string, unknown>[]) {
+      const id = rec.id as string;
+      const l = start(local, FL, kind, field, id);
+      const r = start(remote, FR, kind, field, id);
+      const b = start(base, FB, kind, field, id);
+      let o: number | undefined;
+      if (l === undefined) o = r;
+      else if (r === undefined) o = l;
+      else if (near(l, r)) o = l;
+      else if (b !== undefined && near(l, b)) o = r; // only the other device changed where it starts
+      else if (b !== undefined && near(r, b)) o = l; // only this one did
+      else o = preferLocal ? l : r; // both did (each typed in a balance): one wins, never both
+      if (o === undefined) continue;
+      const v = r2(o + (FO.get(`${kind}:${id}`) ?? 0));
+      rec[field] = floor ? Math.max(0, v) : v;
+    }
   }
 }
 
@@ -279,7 +302,6 @@ function mergeList<T extends WithId>(kind: string, base: T[] | undefined, local:
       if (same(l, r)) return l;
       if (b && same(l, b)) return r; // only the other device changed it
       if (b && same(r, b)) return l; // only this device changed it
-      if (b) addedUp.add(`${kind}:${id}`);
       return combine(kind, b, l, r, preferLocal); // both changed it: add up totals, newest wins the rest
     }
     if (l) return b && same(l, b) ? null : l; // deleted elsewhere (unless edited here)
@@ -323,18 +345,11 @@ const LISTS = ['accounts', 'cards', 'debts', 'categories', 'transactions', 'budg
  */
 export function merge3(base: State | null, local: State, remote: State, preferLocal = false): State {
   const out = { ...remote, ...local } as State;
-  addedUp = new Set();
   for (const k of LISTS) {
     (out as unknown as Record<string, unknown>)[k] = mergeList(k, base?.[k] as WithId[] | undefined, local[k] as WithId[], remote[k] as WithId[], preferLocal);
   }
-  if (base) {
-    const ids = (s: State) => new Set(s.transactions.map((t) => t.id));
-    const B = ids(base);
-    const L = ids(local);
-    const R = ids(remote);
-    for (const tx of out.transactions) if (isAuto(tx) && !B.has(tx.id) && L.has(tx.id) && R.has(tx.id)) undoDouble(out, tx);
-  }
   out.transactions = [...out.transactions].sort((a, b) => b.date.localeCompare(a.date));
+  settleTotals(out, base, local, remote, preferLocal);
   out.settings = mergeObject(base?.settings, local.settings, remote.settings, preferLocal);
   out.user = mergeObject(base?.user, local.user, remote.user, preferLocal);
   out.onboarding = { ...mergeObject(base?.onboarding, local.onboarding, remote.onboarding, preferLocal), done: true };

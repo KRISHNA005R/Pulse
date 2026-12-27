@@ -251,6 +251,35 @@ export function applyMoney(s: State, tx: Transaction, sign: 1 | -1) {
 }
 
 /**
+ * How much the entries move each running total, keyed "accounts:<id>", "cards:<id>", "debts:<id>",
+ * "plans:<id>". The same rules as applyMoney, added up from zero (no floor at 0), so a total can be
+ * split into "where it started" + "what the entries did". Sync uses this to work balances out again
+ * from the merged entries instead of trusting each device's running total (see lib/sync.ts).
+ */
+export function moneyEffects(s: Pick<State, 'transactions' | 'accounts' | 'cards' | 'debts' | 'plans'>): Map<string, number> {
+  const fx = new Map<string, number>();
+  const add = (k: string, v: number) => fx.set(k, (fx.get(k) ?? 0) + v);
+  const accts = new Set(s.accounts.map((a) => a.id));
+  const cards = new Set(s.cards.map((c) => c.id));
+  for (const tx of s.transactions) {
+    const amt = tx.amount;
+    if (tx.type === 'expense') {
+      if (cards.has(tx.account)) add(`cards:${tx.account}`, amt);
+      else if (accts.has(tx.account)) add(`accounts:${tx.account}`, -amt);
+      if (tx.debtId && tx.principal) add(`debts:${tx.debtId}`, -tx.principal);
+    } else if (tx.type === 'income') {
+      if (accts.has(tx.account)) add(`accounts:${tx.account}`, amt);
+    } else {
+      const out = tx.direction !== 'in';
+      if (accts.has(tx.account)) add(`accounts:${tx.account}`, out ? -amt : amt);
+      if (tx.toAccount?.startsWith('pot:')) add(`plans:${tx.toAccount.slice(4)}`, out ? amt : -amt);
+      else if (tx.toAccount && accts.has(tx.toAccount)) add(`accounts:${tx.toAccount}`, amt);
+    }
+  }
+  return fx;
+}
+
+/**
  * "Keep aside every payday": when a new pay cycle starts, each plan's held amount refills to its
  * every-payday amount (never more than what's still left to save). Safe to call any time.
  */
