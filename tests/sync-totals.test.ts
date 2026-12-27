@@ -158,3 +158,17 @@ describe('many syncs, some cut off halfway', () => {
     }
   });
 });
+
+describe('fixing balances from an earlier copy', () => {
+  it('goes back to the balance then, plus everything logged since, and nothing else changes', async () => {
+    const { balancesFromCopy } = await import('../src/lib/finance');
+    const good = fresh();
+    spend(good, 1000); // right then: ₹9,000
+    const now = clone(good);
+    spend(now, 250);
+    spend(now, 750);
+    now.accounts[0].balance = -8015; // gone wrong since
+    const rows = balancesFromCopy(now, good);
+    expect(rows).toEqual([{ kind: 'accounts', id: 'hdfc', name: 'HDFC Bank', then: 9000, now: -8015, next: 8000 }]);
+  });
+});

@@ -280,6 +280,27 @@ export function moneyEffects(s: Pick<State, 'transactions' | 'accounts' | 'cards
 }
 
 /**
+ * Balances taken from an earlier copy of the person's data, carried forward to now: each account
+ * starts where it did in that copy (its balance then, minus what that copy's entries did), plus
+ * everything the entries do now. So picking a copy from before balances went wrong brings the right
+ * balances back without losing a single entry logged since. Only accounts and cards in both.
+ */
+export function balancesFromCopy(now: State, copy: State): { kind: 'accounts' | 'cards'; id: string; name: string; then: number; now: number; next: number }[] {
+  const fxThen = moneyEffects(copy);
+  const fxNow = moneyEffects(now);
+  const out: { kind: 'accounts' | 'cards'; id: string; name: string; then: number; now: number; next: number }[] = [];
+  for (const kind of ['accounts', 'cards'] as const) {
+    for (const rec of now[kind]) {
+      const old = (copy[kind] as { id: string; balance: number }[]).find((x) => x.id === rec.id);
+      if (!old || typeof old.balance !== 'number') continue;
+      const start = old.balance - (fxThen.get(`${kind}:${rec.id}`) ?? 0);
+      out.push({ kind, id: rec.id, name: rec.name, then: old.balance, now: rec.balance, next: roundMoney(start + (fxNow.get(`${kind}:${rec.id}`) ?? 0)) });
+    }
+  }
+  return out;
+}
+
+/**
  * "Keep aside every payday": when a new pay cycle starts, each plan's held amount refills to its
  * every-payday amount (never more than what's still left to save). Safe to call any time.
  */

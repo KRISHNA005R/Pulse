@@ -125,3 +125,36 @@ test('Earlier copies: an entry only in an older copy on this phone comes back, a
   await expect(page.getByText('1 entry brought back. Nothing was removed.')).toBeVisible();
   expect((await ids(page)).sort()).toEqual(['t-lost', 't-now']);
 });
+
+test('Earlier copies: balances that went wrong come back from a copy that had them right, with entries since', async ({ page }) => {
+  await own(page, [{ id: 't-now', merchant: 'Today lunch' }]);
+  // The last synced copy on this phone had HDFC right; since then it went wrong.
+  const fix = await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('pulse-state-v1')!);
+    const older = structuredClone(s);
+    older.transactions = [];
+    const a = s.accounts.find((x: { spendable?: boolean }) => x.spendable) ?? s.accounts[0];
+    const t = s.transactions.find((x: { id: string }) => x.id === 't-now');
+    t.account = a.id;
+    const then = older.accounts.find((x: { id: string }) => x.id === a.id);
+    then.balance = 20000; // right then, before lunch
+    a.balance = -8015; // wrong now
+    localStorage.setItem('pulse-state-v1', JSON.stringify(s));
+    localStorage.setItem('pulse-sync-base-v1', JSON.stringify(older));
+    return { id: a.id, want: 20000 - t.amount };
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'You', exact: true }).last().click();
+  await page.getByRole('button', { name: /Backup code & export/ }).click();
+  while (await page.locator('.fixed.inset-0 [aria-hidden="true"].animate-fade').count()) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+  }
+  const box = page.getByTestId('balances-fix').first();
+  await box.getByRole('button', { name: 'Use these balances' }).click();
+  await box.getByRole('button', { name: 'Fix balances' }).click();
+  await expect(page.getByText(/balances? fixed/)).toBeVisible();
+  const s = await page.evaluate(() => JSON.parse(localStorage.getItem('pulse-state-v1')!));
+  expect(s.accounts.find((x: { id: string }) => x.id === fix.id).balance).toBe(fix.want);
+  expect(s.transactions.map((t: { id: string }) => t.id)).toContain('t-now');
+});

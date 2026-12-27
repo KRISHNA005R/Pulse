@@ -42,7 +42,7 @@ import { notePayday, nextCoin, gullakFull } from '../lib/fun';
 import { applyBhisi as applyBhisiIn, bhisiLink, createBhisiChannel, dropBhisi, leaveOrDeleteBhisi, seatOf, drawShared, joinBhisiChannel, leaveBhisiForGood, markPaidShared, newBhisiShare, newGhostId, type BhisiInvite, type BhisiNews, type BhisiView } from '../lib/bhisiShare';
 import { reminderDeviceId } from '../lib/reminders';
 import { chances, currentRound, pickWeighted, inBowl, pot } from '../lib/bhisi';
-import { holdingAccounts, mainIncome, applyMoney, refillReserves, nextPayday, budgetFor, budgetState, categoryName, CYCLE_MONTHS, PREMIUM_MONTHS, debtDue, defaultAccount, emiName, emiParts, incomeCategory, investedTotal, netWorth, nextDayOfMonth, planMetrics, prevMonth, safeToSpend, spendLine, spendNow } from '../lib/finance';
+import { holdingAccounts, mainIncome, applyMoney, balancesFromCopy, refillReserves, nextPayday, budgetFor, budgetState, categoryName, CYCLE_MONTHS, PREMIUM_MONTHS, debtDue, defaultAccount, emiName, emiParts, incomeCategory, investedTotal, netWorth, nextDayOfMonth, planMetrics, prevMonth, safeToSpend, spendLine, spendNow } from '../lib/finance';
 
 // Pure state transitions. Every mutation that moves money goes through applyMoney()
 // (lib/finance.ts) so balances, cards, plan pots and loans stay consistent.
@@ -1808,6 +1808,25 @@ function useStoreImpl() {
     [],
   );
 
+  /** Fix balances from an earlier copy (see balancesFromCopy), with Undo. Returns how many changed. */
+  const balancesFrom = useCallback(
+    (copy: State): number => {
+      if (ref.current.mode !== 'personal') return 0;
+      const rows = balancesFromCopy(ref.current, copy).filter((r) => Math.abs(r.next - r.now) >= 0.01);
+      if (!rows.length) return 0;
+      const shift = (dir: 1 | -1) => (s: State) => {
+        for (const r of rows) {
+          const rec = (s[r.kind] as { id: string; balance: number }[]).find((x) => x.id === r.id);
+          if (rec) rec.balance = roundMoney(rec.balance + dir * (r.next - r.now));
+        }
+      };
+      commit(shift(1));
+      toast({ text: `${rows.length} ${rows.length === 1 ? 'balance' : 'balances'} fixed.`, tone: 'good', action: { label: 'Undo', run: () => commit(shift(-1)) } });
+      return rows.length;
+    },
+    [commit, toast],
+  );
+
   // ---------- backup ----------
   const exportBackup = useCallback(() => JSON.stringify({ app: 'pulse', version: 1, savedAt: new Date().toISOString(), state: ref.current }), []);
   /** The person's own data, even while they're looking at the demo. Null if they have none. */
@@ -2402,6 +2421,7 @@ function useStoreImpl() {
     restoreState,
     localCopies,
     bringBack,
+    balancesFrom,
     confirmPayday,
     skipPayday,
     checkIn,

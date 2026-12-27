@@ -12,7 +12,7 @@ import { useStore } from '../store/store';
 import { useUI } from '../store/ui';
 import { EMOJI_GRID, suggestEmoji, typedEmoji } from '../lib/lexicon';
 import { addMonths, fmtDate, haptic, monthName, rupees, rupeesShort } from '../lib/format';
-import { afterSpendLine, CYCLE_MONTHS, nextPayday, perMonth, monthlySaves, defaultAccount, closingCharge, debtDue, emiParts, prepaySavings, mainIncome, estimateInvested, firstRecorded, FUND_TYPES, investedIn, personBalances, planMetrics, safeToSpend, sipProjection } from '../lib/finance';
+import { afterSpendLine, balancesFromCopy, CYCLE_MONTHS, nextPayday, perMonth, monthlySaves, defaultAccount, closingCharge, debtDue, emiParts, prepaySavings, mainIncome, estimateInvested, firstRecorded, FUND_TYPES, investedIn, personBalances, planMetrics, safeToSpend, sipProjection } from '../lib/finance';
 import { Icon } from './ui/Icon';
 import { INV_KIND_ORDER, INV_META, kindMeta, maturityDate, maturityValue, tenureLabel } from '../lib/invest';
 import { PeoplePicker } from './People';
@@ -972,7 +972,9 @@ function EarlierCopies() {
     haptic(12);
     store.toast({ text: n > 0 ? `${n} ${n === 1 ? 'entry' : 'entries'} brought back. Nothing was removed.` : 'Nothing new in that copy.', tone: 'good', emoji: '↩️' });
   };
-  const locals = store.localCopies().filter((c) => extra(c.state) > 0);
+  // A copy is worth showing if it has entries that are missing here, or different balances.
+  const fixable = (st: State) => balancesFromCopy(mine, st).some((r) => Math.abs(r.next - r.now) >= 0.01);
+  const locals = store.localCopies().filter((c) => extra(c.state) > 0 || fixable(c.state));
   const when = (iso: string) => `${fmtDate(iso.slice(0, 10), true)}, ${new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`;
   const check = async (rev: number) => {
     if (!cfg) return;
@@ -987,39 +989,104 @@ function EarlierCopies() {
       <p className="mt-1 text-[13px] text-ink3">Bringing one back only adds. Nothing is removed.</p>
       <ul className="mt-2 flex flex-col divide-y divide-line">
         {locals.map((c) => (
-          <li key={c.label} className="flex items-center gap-3 py-2.5">
-            <div className="min-w-0 flex-1">
-              <p className="text-[14px] font-semibold">{c.label}</p>
-              <p className="text-[12.5px] text-ink3">{extra(c.state)} not in your data now</p>
+          <li key={c.label} className="py-2.5">
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] font-semibold">{c.label}</p>
+                <p className="text-[12.5px] text-ink3">{extra(c.state) > 0 ? `${extra(c.state)} not in your data now` : 'Same entries, different balances'}</p>
+              </div>
+              {extra(c.state) > 0 && (
+                <button type="button" className="btn-quiet min-h-[38px] shrink-0 px-3 text-[13.5px]" onClick={() => back(c.state)}>
+                  Bring back
+                </button>
+              )}
             </div>
-            <button type="button" className="btn-quiet min-h-[38px] shrink-0 px-3 text-[13.5px]" onClick={() => back(c.state)}>
-              Bring back
-            </button>
+            <BalancesFix copy={c.state} />
           </li>
         ))}
         {(versions ?? []).map((v) => {
           const st = open[v.rev];
           return (
-            <li key={v.rev} className="flex items-center gap-3 py-2.5">
-              <div className="min-w-0 flex-1">
-                <p className="text-[14px] font-semibold">{when(v.at)}</p>
-                <p className="text-[12.5px] text-ink3">
-                  {st === 'loading' ? 'Opening…' : st === 'none' ? 'Couldn’t open this one' : st ? `${st.transactions.length} entries · ${extra(st)} not here now` : 'Saved on your account'}
-                </p>
+            <li key={v.rev} className="py-2.5" data-testid="earlier-version">
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[14px] font-semibold">{when(v.at)}</p>
+                  <p className="text-[12.5px] text-ink3">
+                    {st === 'loading' ? 'Opening…' : st === 'none' ? 'Couldn’t open this one' : st ? `${st.transactions.length} entries · ${extra(st)} not here now` : 'Saved on your account'}
+                  </p>
+                </div>
+                {st && typeof st === 'object' ? (
+                  extra(st) > 0 ? (
+                    <button type="button" className="btn-quiet min-h-[38px] shrink-0 px-3 text-[13.5px]" onClick={() => back(st)}>
+                      Bring back
+                    </button>
+                  ) : null
+                ) : (
+                  <button type="button" className="btn-quiet min-h-[38px] shrink-0 px-3 text-[13.5px]" disabled={st === 'loading'} onClick={() => void check(v.rev)}>
+                    Check
+                  </button>
+                )}
               </div>
-              {st && typeof st === 'object' ? (
-                <button type="button" className="btn-quiet min-h-[38px] shrink-0 px-3 text-[13.5px]" onClick={() => back(st)}>
-                  Bring back
-                </button>
-              ) : (
-                <button type="button" className="btn-quiet min-h-[38px] shrink-0 px-3 text-[13.5px]" disabled={st === 'loading'} onClick={() => void check(v.rev)}>
-                  Check
-                </button>
-              )}
+              {st && typeof st === 'object' && <BalancesFix copy={st} />}
             </li>
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * An earlier copy's balances, and "Use these balances": each account goes back to where it was in
+ * that copy, plus every entry logged since (lib/finance.ts balancesFromCopy). For when balances went
+ * wrong and an earlier copy still had them right. Undo is on the toast.
+ */
+function BalancesFix({ copy }: { copy: State }) {
+  const store = useStore();
+  const [sure, setSure] = useState(false);
+  const rows = store.state.mode === 'personal' ? balancesFromCopy(store.state, copy) : [];
+  const changes = rows.filter((r) => Math.abs(r.next - r.now) >= 0.01);
+  if (!rows.length) return null;
+  return (
+    <div className="mt-2 rounded-2xl bg-sunk p-3" data-testid="balances-fix">
+      <p className="text-[12.5px] text-ink3">Balances in this copy</p>
+      <p className="mt-0.5 text-[13.5px] font-semibold">{rows.map((r) => `${r.name} ${rupees(r.then)}`).join(' · ')}</p>
+      {!changes.length ? (
+        <p className="mt-1.5 text-[12.5px] text-ink3">Your balances now already match this copy.</p>
+      ) : !sure ? (
+        <button type="button" className="btn-quiet mt-2 min-h-[38px] px-3 text-[13.5px]" onClick={() => setSure(true)}>
+          Use these balances
+        </button>
+      ) : (
+        <div className="mt-2">
+          <p className="text-[12.5px] text-ink3">With everything you’ve logged since, your balances become:</p>
+          <ul className="mt-1.5 flex flex-col gap-1">
+            {changes.map((r) => (
+              <li key={r.id} className="flex justify-between gap-2 text-[13.5px]">
+                <span className="truncate">{r.name}</span>
+                <span className="num shrink-0">
+                  <span className="text-ink3 line-through">{rupees(r.now)}</span> → <b>{rupees(r.next)}</b>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2.5 grid grid-cols-2 gap-2">
+            <button type="button" className="btn-quiet min-h-[38px] text-[13.5px]" onClick={() => setSure(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-accent min-h-[38px] text-[13.5px]"
+              onClick={() => {
+                store.balancesFrom(copy);
+                setSure(false);
+              }}
+            >
+              Fix balances
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
